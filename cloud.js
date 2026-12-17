@@ -88,7 +88,7 @@
     const attachments = [];
     for (const attachment of (record.attachments || [])) {
       if (attachment.path) {
-        attachments.push({name:attachment.name, type:attachment.type, size:attachment.size, path:attachment.path});
+        attachments.push({name:attachment.name, type:attachment.type, size:attachment.size, kind:attachment.kind || 'legacy', path:attachment.path});
         continue;
       }
       if (!attachment.dataUrl) continue;
@@ -101,7 +101,7 @@
         throw result.error;
       }
       newPaths.push(path);
-      attachments.push({name:attachment.name, type, size:attachment.size, path});
+      attachments.push({name:attachment.name, type, size:attachment.size, kind:attachment.kind || 'legacy', path});
     }
     const payload = {...record, attachments};
     const result = await client.from('expense_records').upsert({id:record.id, user_id:user.id, payload, updated_at:new Date().toISOString()}, {onConflict:'user_id,id'});
@@ -245,10 +245,10 @@
   }
 
   function csvText(records) {
-    const headers = ['消费日期','消费时间','商户','金额','币种','分类','支付方式','项目/部门','消费理由','备注','报销状态','附件数量'];
+    const headers = ['消费日期','消费时间','商户','金额','币种','分类','支付方式','项目/部门','消费理由','备注','报销状态','附件数量','支付截图数量','账单附件数量','历史附件数量'];
     const labels = {pending:'待报销', submitted:'已提交', reimbursed:'已报销'};
     const quote = (value) => '"' + String(value == null ? '' : value).replace(/"/g, '""') + '"';
-    const rows = records.map((r) => [(r.spentAt || '').slice(0,10),r.spentAt,r.merchant,r.amount,r.currency,r.category,r.paymentMethod,r.project,r.reason,r.note,labels[r.status] || r.status,(r.attachments || []).length]);
+    const rows = records.map((r) => { const files = r.attachments || []; return [(r.spentAt || '').slice(0,10),r.spentAt,r.merchant,r.amount,r.currency,r.category,r.paymentMethod,r.project,r.reason,r.note,labels[r.status] || r.status,files.length,files.filter((a) => a.kind === 'payment').length,files.filter((a) => a.kind === 'bill').length,files.filter((a) => !a.kind || a.kind === 'legacy').length]; });
     return '\ufeff' + [headers].concat(rows).map((row) => row.map(quote).join(',')).join('\r\n');
   }
 
