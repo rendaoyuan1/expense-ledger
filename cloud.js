@@ -25,7 +25,7 @@
       q('#gate-config').textContent = '需要 Supabase 项目地址和公开 publishable/anon key，并在 SQL Editor 执行 cloud-schema.sql。将项目地址和公开 key 填入 cloud-config.js。不要放 service_role/secret key。';
     } else if (mode === 'login') {
       q('#gate-title').textContent = '登录消费台账';
-      q('#gate-desc').textContent = '手机和电脑使用同一个邮箱登录，消费记录和附件会自动同步。';
+      q('#gate-desc').textContent = '手机和电脑分别登录一次，使用同一个邮箱即可同步记录和附件。点开邮件链接后，请查看邮箱新开的台账标签页。';
     } else if (mode === 'user') {
       q('#gate-title').textContent = '云端账户';
       q('#gate-desc').textContent = '当前账户：' + (user && user.email ? user.email : '');
@@ -41,6 +41,18 @@
     console.error(error);
     const message = error && error.message ? error.message : '请检查网络和云端配置';
     if (window.toast) window.toast('云端操作失败：' + message);
+  }
+
+  function authRedirectError() {
+    const query = new URLSearchParams(location.search);
+    const fragment = new URLSearchParams(location.hash.replace(/^#/, ''));
+    const code = query.get('error_code') || fragment.get('error_code') || query.get('error') || fragment.get('error') || '';
+    const detail = query.get('error_description') || fragment.get('error_description') || '';
+    if (!code && !detail) return '';
+    if (/expired|invalid|already used|otp_expired/i.test(code + ' ' + detail)) {
+      return '登录链接已失效或已使用。请重新发送，并只打开最新邮件中的登录链接。';
+    }
+    return '登录没有完成：' + (detail || code) + '。请重新发送登录链接后再试。';
   }
 
   function hideGate() {
@@ -186,11 +198,15 @@
       showGate('config');
       return;
     }
-    client = window.supabase.createClient(config.url, config.key);
+    client = window.supabase.createClient(config.url, config.key, {auth:{flowType:'implicit', detectSessionInUrl:true}});
     client.auth.onAuthStateChange((_event, session) => setTimeout(() => activate(session), 0));
     const result = await client.auth.getSession();
-    if (result.error) { showGate('login', result.error.message); return; }
+    if (result.error) { showGate('login', authRedirectError() || result.error.message); return; }
     await activate(result.data.session);
+    if (!result.data.session) {
+      const redirectError = authRedirectError();
+      if (redirectError) showGate('login', redirectError);
+    }
   }
 
   async function saveForm() {
@@ -322,7 +338,7 @@
       const result = await client.auth.signInWithOtp({email:q('#login-email').value.trim(), options:{emailRedirectTo:location.origin + location.pathname}});
       if (result.error) throw result.error;
       q('#gate-msg').style.display = 'block';
-      q('#gate-msg').textContent = '登录链接已发送，请打开邮箱中的邮件；手机和电脑使用同一个邮箱登录即可。';
+      q('#gate-msg').textContent = '登录链接已发送。请打开最新邮件中的链接；邮箱可能会新开标签页。手机和电脑需分别用同一邮箱登录，记录会自动同步。';
     } catch (error) {
       q('#gate-msg').style.display = 'block'; q('#gate-msg').textContent = '发送失败：' + error.message;
     } finally { button.disabled = false; button.textContent = '发送登录链接'; }
