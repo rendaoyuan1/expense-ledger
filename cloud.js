@@ -2,6 +2,8 @@
   'use strict';
   const KEY = 'expense_ledger_records_v1';
   const BUCKET = 'receipts';
+  const ADMIN_ACCOUNT = 'admin';
+  const ADMIN_AUTH_EMAIL = 'expense-admin@expense-ledger.invalid';
   const q = (s) => document.querySelector(s);
   const bridge = window.__ledger;
   let client = null;
@@ -25,10 +27,10 @@
       q('#gate-config').textContent = '需要 Supabase 项目地址和公开 publishable/anon key，并在 SQL Editor 执行 cloud-schema.sql。将项目地址和公开 key 填入 cloud-config.js。不要放 service_role/secret key。';
     } else if (mode === 'login') {
       q('#gate-title').textContent = '登录消费台账';
-      q('#gate-desc').textContent = '手机和电脑分别登录一次，使用同一个邮箱即可同步记录和附件。点开邮件链接后，请查看邮箱新开的台账标签页。';
+      q('#gate-desc').textContent = '使用管理账号 admin 和密码登录。手机和电脑使用同一账号后会同步消费记录和附件。';
     } else if (mode === 'user') {
       q('#gate-title').textContent = '云端账户';
-      q('#gate-desc').textContent = '当前账户：' + (user && user.email ? user.email : '');
+      q('#gate-desc').textContent = '当前账户：管理员（admin）';
       q('#gate-user').innerHTML = '<button class="btn secondary" id="gate-signout" type="button">退出登录</button>';
       q('#gate-signout').onclick = () => client.auth.signOut();
     } else if (mode === 'loading') {
@@ -43,22 +45,10 @@
     if (window.toast) window.toast('云端操作失败：' + message);
   }
 
-  function authRedirectError() {
-    const query = new URLSearchParams(location.search);
-    const fragment = new URLSearchParams(location.hash.replace(/^#/, ''));
-    const code = query.get('error_code') || fragment.get('error_code') || query.get('error') || fragment.get('error') || '';
-    const detail = query.get('error_description') || fragment.get('error_description') || '';
-    if (!code && !detail) return '';
-    if (/expired|invalid|already used|otp_expired/i.test(code + ' ' + detail)) {
-      return '登录链接已失效或已使用。请重新发送，并只打开最新邮件中的登录链接。';
-    }
-    return '登录没有完成：' + (detail || code) + '。请重新发送登录链接后再试。';
-  }
-
   function hideGate() {
     q('#cloud-gate').style.display = 'none';
     q('#cloud-account').style.display = 'flex';
-    q('#cloud-user-label').textContent = '☁ ' + ((user && user.email) || '已同步');
+    q('#cloud-user-label').textContent = '☁ 管理员已同步';
   }
 
   function readLocal() {
@@ -201,12 +191,8 @@
     client = window.supabase.createClient(config.url, config.key, {auth:{flowType:'implicit', detectSessionInUrl:true}});
     client.auth.onAuthStateChange((_event, session) => setTimeout(() => activate(session), 0));
     const result = await client.auth.getSession();
-    if (result.error) { showGate('login', authRedirectError() || result.error.message); return; }
+    if (result.error) { showGate('login', '无法读取登录状态，请刷新页面后重试。'); return; }
     await activate(result.data.session);
-    if (!result.data.session) {
-      const redirectError = authRedirectError();
-      if (redirectError) showGate('login', redirectError);
-    }
   }
 
   async function saveForm() {
@@ -333,15 +319,21 @@
     event.preventDefault();
     if (!client) return;
     const button = q('#login-button');
-    button.disabled = true; button.textContent = '正在发送…';
+    const account = q('#login-account').value.trim().toLowerCase();
+    const password = q('#login-password').value;
+    button.disabled = true; button.textContent = '正在登录…';
     try {
-      const result = await client.auth.signInWithOtp({email:q('#login-email').value.trim(), options:{emailRedirectTo:location.origin + location.pathname}});
-      if (result.error) throw result.error;
-      q('#gate-msg').style.display = 'block';
-      q('#gate-msg').textContent = '登录链接已发送。请打开最新邮件中的链接；邮箱可能会新开标签页。手机和电脑需分别用同一邮箱登录，记录会自动同步。';
+      if (account !== ADMIN_ACCOUNT) throw new Error('管理账号为 admin');
+      const result = await client.auth.signInWithPassword({email:ADMIN_AUTH_EMAIL, password});
+      if (result.error) {
+        if (/invalid login credentials/i.test(result.error.message)) throw new Error('管理账号或密码不正确');
+        throw result.error;
+      }
+      q('#login-password').value = '';
     } catch (error) {
-      q('#gate-msg').style.display = 'block'; q('#gate-msg').textContent = '发送失败：' + error.message;
-    } finally { button.disabled = false; button.textContent = '发送登录链接'; }
+      q('#gate-msg').style.display = 'block';
+      q('#gate-msg').textContent = '登录失败：' + (error.message || '请检查网络后重试');
+    } finally { button.disabled = false; button.textContent = '登录'; }
   });
 
   q('#signout').addEventListener('click', () => { if (client) client.auth.signOut(); });
